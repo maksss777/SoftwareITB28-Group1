@@ -1,0 +1,488 @@
+/* ==========================================================
+   1. ЦВЕТА И ОБЩИЕ НАСТРОЙКИ
+   ========================================================== */
+:root {
+  --bg: #fff;            /* фон страницы */
+  --card: #fff;          /* фон карточки */
+  --text: #111;          /* цвет текста */
+  --muted: #777;         /* серый текст (даты, подсказки) */
+
+  --side: #FFD6D6;       /* фон левой панели */
+  --sideb: #C98B8B;      /* рамка левой панели */
+  --btn: #FF9A9A;        /* кнопки в панели */
+
+  --pink: #FFA9C9;       /* розовые рамки */
+  --row: #FFF7FB;        /* фон строки заметки */
+  --green: #A0FFAA;      /* зелёная полоса прогресса */
+  --greenbg: #E3FFE6;    /* фон под зелёной полосой */
+  --blue: #9FD0FF;       /* квадратик «выполнено» */
+  --gray: #C4C4C4;       /* квадратик «не выполнено» */
+  --resbg: #FFE3EE;      /* фон нижней кнопки */
+  --res: #FFB0CC;        /* нижняя кнопка / ползунок */
+
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Тёмная тема: включается автоматически, если она стоит в системе */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1c1416;
+    --card: #231a1d;
+    --text: #f4e9ec;
+    --muted: #b5a5aa;
+    --side: #4a2c30;
+    --sideb: #8d5a5f;
+    --btn: #d9707a;
+    --pink: #b8607f;
+    --row: #2a1d22;
+    --green: #6fd67c;
+    --greenbg: #26382a;
+    --blue: #5a9bd6;
+    --gray: #6b6265;
+    --resbg: #3a2530;
+    --res: #c0708f;
+  }
+}
+
+/* Тёмная тема, если включить вручную (data-theme="dark") */
+:root[data-theme="dark"] {
+  --bg: #1c1416;
+  --card: #231a1d;
+  --text: #f4e9ec;
+  --muted: #b5a5aa;
+  --side: #4a2c30;
+  --sideb: #8d5a5f;
+  --btn: #d9707a;
+  --pink: #b8607f;
+  --row: #2a1d22;
+  --green: #6fd67c;
+  --greenbg: #26382a;
+  --blue: #5a9bd6;
+  --gray: #6b6265;
+  --resbg: #3a2530;
+  --res: #c0708f;
+}
+
+* {
+  box-sizing: inherit;
+}
+
+html,
+body {
+  margin: 0;
+}
+
+body {
+  display: flex;
+  gap: 68px;
+  min-height: 100vh;
+  padding: 48px 40px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: Inter, system-ui, sans-serif;
+}
+
+button {
+  border: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+
+/* ==========================================================
+   2. ЛЕВАЯ ПАНЕЛЬ (Day / Year / Week и шестерёнка)
+   ========================================================== */
+.side {
+  position: sticky;
+  top: 48px;
+  flex: 0 0 155px;
+  align-self: flex-start;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  height: min(792px, calc(100vh - 96px));
+  min-height: 420px;
+  padding: 46px 6px 36px;
+  background: var(--side);
+  border: 12px solid var(--sideb);
+  border-radius: 36px;
+}
+
+.side .menu {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+}
+
+.side button {
+  display: block;
+  width: 95px;
+  height: 53px;
+  margin: 0 auto;
+  background: var(--btn);
+  border-radius: 3px;
+  font-size: 24px;
+  transition: 0.15s;
+}
+
+.side button:hover {
+  filter: brightness(1.06);
+}
+
+/* Выбранный период обводится рамкой */
+.side .menu button.on {
+  outline: 3px solid var(--sideb);
+  outline-offset: 2px;
+}
+
+
+/* ==========================================================
+   3. ОСНОВНАЯ ЧАСТЬ И ВЕРХНЯЯ ПОЛОСА ПРОКРУТКИ
+   ========================================================== */
+.main {
+  flex: 1;
+  min-width: 0;
+  padding-top: 65px;
+}
+
+.bar {
+  height: 26px;
+  margin-bottom: 38px;
+  padding: 3px;
+  background: var(--card);
+  border: 3px solid var(--pink);
+  border-radius: 3px;
+}
+
+.track {
+  position: relative;
+  height: 100%;
+}
+
+/* Ползунок, который можно двигать мышкой */
+.thumb {
+  position: absolute;
+  top: 0;
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  height: 100%;
+  background: var(--res);
+  border-radius: 2px;
+  color: #c0405f;
+  font-size: 7px;
+  letter-spacing: 1px;
+  cursor: grab;
+  touch-action: none;
+}
+
+
+/* ==========================================================
+   4. КАРТОЧКИ (колонки с заметками)
+   ========================================================== */
+
+/* Ряд карточек с горизонтальной прокруткой */
+.cols {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+  padding: 4px 4px 20px;
+  overflow-x: auto;
+  scrollbar-width: none;          /* прячем стандартный скроллбар */
+}
+
+.cols::-webkit-scrollbar {
+  display: none;
+}
+
+/* Одна карточка */
+.card {
+  flex: 0 0 264px;
+  padding: 12px 12px 16px;
+  background: var(--card);
+  border: 4px solid var(--pink);
+  border-radius: 8px;
+}
+
+/* Шапка карточки: «Th  +  дата» */
+.card header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 4px;
+  font-size: 20px;
+}
+
+.card header small {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.card .add {
+  padding: 0 4px;
+  background: none;
+  font-size: 28px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+/* Зелёная полоса прогресса */
+.prog {
+  height: 24px;
+  margin: 6px 0 10px;
+  background: var(--greenbg);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.prog i {
+  display: block;
+  height: 100%;
+  background: var(--green);
+  transition: width 0.3s;
+}
+
+.card hr {
+  margin: 0 0 6px;
+  border: 0;
+  border-top: 1px solid var(--pink);
+  opacity: 0.8;
+}
+
+
+/* ==========================================================
+   5. ПОЛЕ ВВОДА НОВОЙ ЗАМЕТКИ
+   ========================================================== */
+.new {
+  margin: 8px 0;
+}
+
+.new input {
+  width: 100%;
+  padding: 10px;
+  background: var(--row);
+  border: 2px solid var(--pink);
+  border-radius: 6px;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  outline: 0;
+}
+
+
+/* ==========================================================
+   6. СПИСОК ЗАМЕТОК
+   ========================================================== */
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Одна заметка */
+li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 105px;
+  padding: 14px 10px 14px 14px;
+  background: var(--row);
+  border-bottom: 1px solid var(--bg);
+}
+
+/* Квадратик слева (галочка / крестик) */
+.chk {
+  flex: 0 0 30px;
+  display: grid;
+  place-items: center;
+  align-self: flex-start;
+  width: 30px;
+  height: 30px;
+  margin-top: 2px;
+  padding: 0;
+  background: var(--gray);
+  border-radius: 4px;
+}
+
+.chk svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: #111;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Выполненная заметка: синий квадратик и серый текст */
+li.done .chk {
+  background: var(--blue);
+}
+
+li.done .t {
+  color: var(--muted);
+}
+
+/* Текст заметки (максимум 3 строки, дальше «…») */
+li .t {
+  flex: 1;
+  align-self: center;
+  padding-top: 8px;
+  font-size: 13px;
+  line-height: 1.25;
+  word-break: break-word;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+/* Кнопка удаления × */
+.del {
+  align-self: flex-start;
+  padding: 2px 4px;
+  background: none;
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+  opacity: 0.45;
+}
+
+li:hover .del,
+.del:focus {
+  color: #d33;
+  opacity: 1;
+}
+
+/* Надпись «Заметок пока нет» */
+.empty {
+  padding: 28px 10px;
+  background: var(--row);
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+
+/* ==========================================================
+   7. НИЖНЯЯ КНОПКА («70%» или «Результат»)
+   ========================================================== */
+.res {
+  height: 42px;
+  margin-top: 14px;
+  background: var(--resbg);
+}
+
+.res div {
+  display: grid;
+  place-items: center;
+  min-width: 25%;
+  height: 100%;
+  background: var(--res);
+  color: #fff;
+  font-size: 20px;
+  letter-spacing: 0.5px;
+  transition: width 0.3s;
+}
+
+
+/* ==========================================================
+   8. ОКНО НАСТРОЕК
+   ========================================================== */
+.ov {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  display: none;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.ov.show {
+  display: grid;
+}
+
+.modal {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(300px, 90vw);
+  padding: 28px;
+  background: var(--side);
+  border: 8px solid var(--sideb);
+  border-radius: 28px;
+}
+
+.modal h3 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 500;
+  text-align: center;
+}
+
+.modal button {
+  height: 44px;
+  background: var(--btn);
+  border-radius: 3px;
+  font-size: 16px;
+}
+
+/* Выбранная тема обводится рамкой */
+.modal button.on {
+  outline: 3px solid var(--sideb);
+  outline-offset: 2px;
+}
+/* ==========================================================
+   9. ТЕЛЕФОНЫ (экран уже 760px)
+   ========================================================== */
+@media (max-width: 760px) {
+
+  body {
+    flex-direction: column;
+    gap: 20px;
+    padding: 16px;
+  }
+
+  /* Панель становится горизонтальной */
+  .side {
+    position: static;
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    padding: 12px;
+    border-width: 8px;
+    border-radius: 26px;
+  }
+
+  .side .menu {
+    flex-direction: row;
+    gap: 8px;
+    justify-content: center;
+  }
+
+  .side button {
+    width: auto;
+    height: 44px;
+    padding: 0 14px;
+    font-size: 18px;
+  }
+
+  .main {
+    padding-top: 0;
+  }
+
+  .card {
+    flex-basis: 82vw;
+  }
+}
