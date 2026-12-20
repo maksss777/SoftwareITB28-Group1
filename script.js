@@ -1,367 +1,569 @@
 /* ==========================================================
-   1. НАЧАЛО: переменные и загрузка сохранённых данных
+   Софтверити — скрипт
+   1. Данные и сохранение
+   2. Помощники для дат
+   3. Шаблоны экранов (Day, Week, Month, Settings, Results)
+   4. Полоса прокрутки недели
+   5. Показ экрана и обработка кликов
    ========================================================== */
 
-// Короткая запись для поиска элемента на странице
+
+/* ---------- 1. Данные и сохранение ---------- */
+
+// Короткая запись для document.querySelector
 const $ = (selector) => document.querySelector(selector);
 
-let view = 'week';   // текущий режим: 'day', 'week' или 'year'
-let data = {};       // все заметки: { "week:2026-11-10": [ {id, text, done}, ... ] }
+const MS_IN_DAY = 24 * 60 * 60 * 1000;
 
-// Достаём сохранённое из памяти браузера (localStorage)
+// Праздники: "месяц-день" -> название
+const HOLIDAYS = {
+  "01-01": "Новый год",
+  "03-08": "8 марта",
+  "05-01": "1 мая",
+  "05-05": "Cinco de Mayo",
+  "05-09": "9 мая",
+  "12-31": "Канун НГ",
+};
+
+// Сегодняшняя дата без времени
+const now = new Date();
+const TODAY = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+// Всё состояние сайта лежит в одном объекте
+const state = {
+  view: "day",        // какой экран открыт: day | week | month | settings | results
+  date: TODAY,        // выбранная дата
+  tasks: {},          // задачи: { "2026-12-20": [ {id, text, status}, ... ] }
+  prefs: {            // настройки
+    accent: "#ff9999",
+    dark: false,
+    notify: false,
+  },
+};
+
+// Статусы задачи: "todo" (не отмечена), "done", "fail", "later"
+
+// Загружаем сохранённое из браузера
 try {
-  view = localStorage.getItem('todo-view') || 'week';
-  data = JSON.parse(localStorage.getItem('todo-v1')) || {};
-} catch (e) {
-  // Если память недоступна — просто начинаем с пустого списка
+  const saved = JSON.parse(localStorage.getItem("softy") || "null");
+  if (saved) {
+    state.tasks = saved.tasks || {};
+    Object.assign(state.prefs, saved.prefs);
+  }
+} catch (error) {
+  // если хранилище недоступно — просто работаем без сохранения
 }
 
-// Сохраняем заметки и режим в память браузера
 function save() {
   try {
-    localStorage.setItem('todo-v1', JSON.stringify(data));
-    localStorage.setItem('todo-view', view);
-  } catch (e) {
-    // Если сохранить нельзя — ничего не делаем
+    localStorage.setItem("softy", JSON.stringify({
+      tasks: state.tasks,
+      prefs: state.prefs,
+    }));
+  } catch (error) {
+    // игнорируем
   }
 }
 
 
-/* ==========================================================
-   2. ДАТЫ И КОЛОНКИ
-   ========================================================== */
+/* ---------- 2. Помощники для дат ---------- */
 
-const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
-const MONTHS   = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-// Превращает дату в строку вида "2026-11-10"
-function iso(date) {
-  const year  = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day   = String(date.getDate()).padStart(2, '0');
-  return year + '-' + month + '-' + day;
+// Дата -> строка "2026-12-20" (по ней храним задачи)
+function dateKey(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
-// Защита: заменяет опасные символы, чтобы текст заметки не сломал страницу
-function esc(text) {
-  const replacements = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+// Строка "2026-12-20" -> дата
+function parseKey(key) {
+  const [year, month, day] = key.split("-").map(Number);
+  return new Date(year, month - 1, day);
+}
+
+// Прибавить дни к дате (можно отрицательные)
+function addDays(date, count) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + count);
+}
+
+// Понедельник той недели, в которой лежит дата
+function mondayOf(date) {
+  const daysSinceMonday = (date.getDay() + 6) % 7;
+  return addDays(date, -daysSinceMonday);
+}
+
+// Форматирование даты по-русски
+function formatDate(date, options) {
+  return date.toLocaleDateString("ru-RU", options);
+}
+
+// Первая буква заглавная
+function capitalize(text) {
+  return text[0].toUpperCase() + text.slice(1);
+}
+
+// Защита от вставки html в текст задачи
+function escapeHtml(text) {
+  const replacements = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
   return text.replace(/[&<>"]/g, (char) => replacements[char]);
 }
 
-// Возвращает список колонок для текущего режима
-function columns() {
-  const today = new Date();
-
-  // Режим «Day»: одна колонка — сегодня
-  if (view === 'day') {
-    return [{
-      id: iso(today),
-      label: WEEKDAYS[(today.getDay() + 6) % 7],
-      sub: today.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
-    }];
+// Список задач дня (если его нет — создаём пустой)
+function tasksOf(key) {
+  if (!state.tasks[key]) {
+    state.tasks[key] = [];
   }
+  return state.tasks[key];
+}
 
-  // Режим «Year»: 12 колонок — по одной на месяц
-  if (view === 'year') {
-    return MONTHS.map((name, i) => ({
-      id: today.getFullYear() + '-m' + i,
-      label: name,
-      sub: String(today.getFullYear())
-    }));
-  }
-
-  // Режим «Week»: 7 колонок — дни текущей недели
-  const monday = new Date(today);
-  monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
-
-  return WEEKDAYS.map((name, i) => {
-    const day = new Date(monday);
-    day.setDate(monday.getDate() + i);
-    return {
-      id: iso(day),
-      label: name,
-      sub: day.getDate() + '.' + String(day.getMonth() + 1).padStart(2, '0')
-    };
-  });
+// Сколько процентов задач дня выполнено
+function donePercent(key) {
+  const list = tasksOf(key);
+  if (list.length === 0) return 0;
+  const done = list.filter((task) => task.status === "done").length;
+  return Math.round((done / list.length) * 100);
 }
 
 
-/* ==========================================================
-   3. ОТРИСОВКА (рисуем карточки на странице)
-   ========================================================== */
+/* ---------- 3. Шаблоны экранов ---------- */
 
-// Иконки для квадратика: галочка и крестик
-const CHECK = '<svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>';
-const CROSS = '<svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg>';
+// Одна задача (используется в Day и Week)
+function taskHtml(key, task) {
+  const isDone = task.status === "done";
+  const isFail = task.status === "fail";
+  const data = `data-key="${key}" data-id="${task.id}"`;
 
-// openKey — ключ карточки, у которой нужно оставить открытым поле ввода
-function render(openKey) {
+  return `
+    <div class="task ${isDone ? "done" : ""}">
+      <button class="icon ok ${isDone ? "on" : ""}" data-action="done" ${data}
+              aria-label="Выполнено" aria-pressed="${isDone}">✓</button>
+      <p>${escapeHtml(task.text)}</p>
+      <button class="icon no ${isFail ? "on" : ""}" data-action="fail" ${data}
+              aria-label="Не выполнено" aria-pressed="${isFail}">✕</button>
+      <button class="mini" data-action="later" ${data}
+              title="Отложить на завтра" aria-label="Отложить на завтра">⏱</button>
+      <button class="mini" data-action="delete" ${data}
+              title="Удалить" aria-label="Удалить">🗑</button>
+    </div>`;
+}
 
-  // Подсвечиваем кнопку выбранного режима
-  document.querySelectorAll('.side .menu button').forEach((button) => {
-    button.classList.toggle('on', button.dataset.v === view);
-  });
+// Шапка: стрелка назад, заголовок, стрелка вперёд
+function headerHtml(title) {
+  return `
+    <div class="top">
+      <button class="nav" data-step="-1" aria-label="Назад">‹</button>
+      <div class="title" aria-live="polite">${title}</div>
+      <button class="nav" data-step="1" aria-label="Вперёд">›</button>
+    </div>`;
+}
 
-  // Собираем HTML всех карточек
-  $('#cols').innerHTML = columns().map((col) => {
-    const key   = view + ':' + col.id;                       // ключ этой колонки
-    const list  = data[key] || [];                           // заметки колонки
-    const done  = list.filter((item) => item.done).length;   // сколько выполнено
-    const pct   = list.length ? Math.round(done / list.length * 100) : 0;
-    const full  = (pct === 100) || (list.length === 0);      // показывать «Результат»?
+/* --- Экран Day --- */
+function dayView() {
+  const key = dateKey(state.date);
+  const list = tasksOf(key);
+  const title = capitalize(formatDate(state.date, { weekday: "long", day: "numeric", month: "long" }));
 
-    // HTML списка заметок (или надпись, что их нет)
-    const items = list.length
-      ? list.map((item) => `
-          <li class="${item.done ? 'done' : ''}" data-id="${item.id}">
-            <button class="chk" aria-label="Отметить">${item.done ? CHECK : CROSS}</button>
-            <span class="t" title="${esc(item.text)}">${esc(item.text)}</span>
-            <button class="del" aria-label="Удалить">×</button>
-          </li>`).join('')
-      : '<li class="empty" style="display:block;min-height:0">Заметок пока нет</li>';
+  const tasksHtml = list.length > 0
+    ? list.map((task) => taskHtml(key, task)).join("")
+    : `<p class="empty">На этот день задач нет. Добавьте первую выше.</p>`;
 
-    // HTML всей карточки
-    return `
-      <section class="card" data-k="${key}">
+  return headerHtml(title) + `
+    <section class="panel">
+      <form class="add" data-add="${key}">
+        <input name="text" placeholder="Новая задача" aria-label="Новая задача" autocomplete="off">
+        <button>Добавить</button>
+      </form>
+      <div class="bar" style="margin-bottom:16px"><i style="width:${donePercent(key)}%"></i></div>
+      ${tasksHtml}
+    </section>`;
+}
 
-        <header>
-          <span>${col.label}</span>
-          <button class="add" aria-label="Добавить заметку">+</button>
-          <small>${col.sub}</small>
-        </header>
+/* --- Экран Week --- */
+function weekView() {
+  const monday = mondayOf(state.date);
 
-        <div class="prog"><i style="width:${pct}%"></i></div>
-        <hr>
+  // Номер недели в году
+  const firstMonday = mondayOf(new Date(state.date.getFullYear(), 0, 1));
+  const weekNumber = Math.round((monday - firstMonday) / (7 * MS_IN_DAY)) + 1;
 
-        <form class="new" ${openKey === key ? '' : 'hidden'}>
-          <input maxlength="200" placeholder="Новая заметка…" aria-label="Новая заметка">
-        </form>
+  // Семь карточек: с понедельника по воскресенье
+  let cards = "";
+  for (let i = 0; i < 7; i++) {
+    const day = addDays(monday, i);
+    const key = dateKey(day);
+    const list = tasksOf(key);
+    const percent = donePercent(key);
+    const isToday = key === dateKey(TODAY);
 
-        <ul>${items}</ul>
+    const tasksHtml = list.length > 0
+      ? list.map((task) => taskHtml(key, task)).join("")
+      : `<p class="empty">Пусто</p>`;
 
-        <div class="res ${full ? 'full' : ''}">
-          <div style="width:${full ? 100 : pct}%">${full ? 'Результат' : pct + '%'}</div>
+    cards += `
+      <article class="week-card ${isToday ? "today" : ""}">
+        <div class="week-head">
+          <span>${formatDate(day, { weekday: "short" })} ${day.getDate()}</span>
+          <button data-open-day="${key}" aria-label="Добавить задачу">+</button>
         </div>
-
-      </section>`;
-  }).join('');
-
-  // Если нужно — ставим курсор в поле ввода
-  if (openKey) {
-    const input = document.querySelector(`[data-k="${openKey}"] input`);
-    if (input) input.focus();
+        <div class="bar" title="${percent}%"><i style="width:${percent}%"></i></div>
+        <div class="week-list">${tasksHtml}</div>
+        <button class="week-result" data-go="results">${percent ? percent + "%" : "Результат"}</button>
+      </article>`;
   }
 
-  updateScrollbar();
+  return headerHtml("Week " + weekNumber) + `
+    <div class="scrollbar" id="scrollbar" aria-hidden="true"><div class="thumb"></div></div>
+    <section class="week-scroll" id="weekScroll" tabindex="0" aria-label="Задачи недели">
+      ${cards}
+    </section>`;
+}
+
+/* --- Экран Month --- */
+function monthView() {
+  const year = state.date.getFullYear();
+  const month = state.date.getMonth();
+  const gridStart = mondayOf(new Date(year, month, 1));
+
+  // Названия дней недели
+  const weekdayNames = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+  let html = weekdayNames.map((name) => `<div class="weekday-name">${name}</div>`).join("");
+
+  // 35 клеток = 5 недель
+  for (let i = 0; i < 35; i++) {
+    const day = addDays(gridStart, i);
+    const key = dateKey(day);
+    const isOtherMonth = day.getMonth() !== month;
+    const isWeekend = day.getDay() === 0 || day.getDay() === 6;
+    const holiday = HOLIDAYS[key.slice(5)];
+    const taskCount = tasksOf(key).length;
+
+    // Первое число соседнего месяца подписываем названием месяца
+    const isFirstOfOther = isOtherMonth && day.getDate() === 1;
+    const label = isFirstOfOther
+      ? `${day.getDate()} ${formatDate(day, { month: "long" })}`
+      : day.getDate();
+
+    const classes = [
+      "cell",
+      isWeekend ? "weekend" : "",
+      isOtherMonth ? "other" : "",
+      key === dateKey(TODAY) ? "today" : "",
+    ].join(" ");
+
+    html += `
+      <button class="${classes}" data-open-day="${key}"
+              aria-label="${formatDate(day, { day: "numeric", month: "long" })}">
+        ${label}
+        ${holiday && !isOtherMonth ? `<small>${holiday}</small>` : ""}
+        ${taskCount ? `<em class="count">${taskCount}</em>` : ""}
+      </button>`;
+  }
+
+  const title = capitalize(formatDate(state.date, { month: "long", year: "numeric" }));
+  return headerHtml(title) + `<section class="month-grid">${html}</section>`;
+}
+
+/* --- Экран Settings --- */
+function settingsView() {
+  const colors = [
+    { hex: "#b7a8d6", name: "Фиолетовый", share: "40%" },
+    { hex: "#f98080", name: "Коралловый", share: "35%" },
+    { hex: "#a8d6e8", name: "Голубой", share: "25%" },
+  ];
+
+  // Текущий цвет для надписи в центре кольца
+  const current = colors.find((color) => color.hex === state.prefs.accent)
+    || { hex: "#ff9999", name: "Розовый", share: "—" };
+
+  const swatches = colors.map((color) => swatchHtml(color.hex, color.name, color.share)).join("")
+    + swatchHtml("#ff9999", "Розовый", "по умолчанию");
+
+  return `
+    <div class="top"><div class="title">Настройки</div></div>
+
+    <section class="sheet">
+      <h2>Colors</h2>
+      <div class="colors">
+        <div class="ring-wrap">
+          <div class="ring"></div>
+          <div class="ring-center">
+            <span>${current.hex}</span>
+            <b>${current.share}</b>
+            <span class="color-name">${current.name}</span>
+          </div>
+        </div>
+        <div>${swatches}</div>
+      </div>
+    </section>
+
+    <section class="sheet row">
+      <b id="labelNotify">Notification</b>
+      <button class="toggle" role="switch" aria-labelledby="labelNotify"
+              aria-checked="${state.prefs.notify}" data-toggle="notify"></button>
+    </section>
+
+    <section class="sheet row">
+      <b id="labelDark">Dark Mode</b>
+      <button class="toggle" role="switch" aria-labelledby="labelDark"
+              aria-checked="${state.prefs.dark}" data-toggle="dark"></button>
+    </section>`;
+}
+
+// Кнопка выбора цвета
+function swatchHtml(hex, name, share) {
+  const isActive = hex === state.prefs.accent;
+  return `
+    <button class="swatch ${isActive ? "on" : ""}" data-accent="${hex}">
+      <i style="background:${hex}"></i>
+      <span><b>${name}</b><small>${share}</small></span>
+    </button>`;
+}
+
+/* --- Экран Results --- */
+
+// Считаем задачи по статусам
+function countResults() {
+  const counts = { done: 0, fail: 0, later: 0, skipped: 0 };
+  const todayKey = dateKey(TODAY);
+
+  for (const key in state.tasks) {
+    for (const task of state.tasks[key]) {
+      if (task.status === "done") counts.done++;
+      else if (task.status === "fail") counts.fail++;
+      else if (task.status === "later") counts.later++;
+      else if (key < todayKey) counts.skipped++;   // прошёл день, а задачу не отметили
+    }
+  }
+  return counts;
+}
+
+function resultsView() {
+  const counts = countResults();
+  const total = counts.done + counts.fail + counts.later + counts.skipped;
+  const percentOf = (value) => (total ? Math.round((value / total) * 100) : 0);
+
+  const rows = [
+    { name: "Выполнено", value: counts.done, color: "#1fb91f", icon: "✓" },
+    { name: "Не выполнено", value: counts.fail, color: "#ea5f5f", icon: "✕" },
+    { name: "Отсрочено", value: counts.later, color: "#9f92d0", icon: "◔" },
+    { name: "Пропущено", value: counts.skipped, color: "#2ba6e0", icon: "−" },
+  ];
+
+  // Градиент для круговой диаграммы: "цвет от% до%, ..."
+  let from = 0;
+  const gradient = total
+    ? rows.map((row) => {
+        const start = from;
+        from += (row.value / total) * 100;
+        return `${row.color} ${start}% ${from}%`;
+      }).join(", ")
+    : "#dddddd 0 100%";
+
+  const legend = rows.map((row) => `
+    <span><i style="background:${row.color}"></i>${row.name} ${percentOf(row.value)}%</span>`).join("");
+
+  const stats = rows.map((row) => `
+    <div class="stat">
+      <span class="badge" style="background:${row.color}">${row.icon}</span>
+      <div class="label">${row.name}<small>${percentOf(row.value)}%</small></div>
+      <span class="number">${row.value}</span>
+    </div>`).join("");
+
+  return `
+    <div class="top"><div class="title"><b>Результаты</b></div></div>
+
+    <section class="results-box">
+      <div class="bar"><i style="width:${percentOf(counts.done)}%"></i></div>
+      <p>Выполнено ${counts.done} из ${total}</p>
+
+      <div class="results-grid">
+        <div class="total">
+          <b style="font-size:22px">Итого</b>
+          <div class="donut-wrap">
+            <div class="donut" style="background:conic-gradient(${gradient})"></div>
+            <div class="ring-center">
+              <b>${percentOf(counts.done)}%</b>
+              <span>выполнено</span>
+            </div>
+          </div>
+          <div class="legend">${legend}</div>
+        </div>
+        <div class="stats">${stats}</div>
+      </div>
+    </section>`;
 }
 
 
-/* ==========================================================
-   4. ДЕЙСТВИЯ: добавить, отметить, удалить
-   ========================================================== */
+/* ---------- 4. Полоса прокрутки недели ---------- */
 
-const cols = $('#cols');
+// Связываем верхнюю полосу (scrollbar) с лентой карточек (weekScroll)
+function setupWeekScrollbar() {
+  const bar = $("#scrollbar");
+  const scroller = $("#weekScroll");
+  if (!bar || !scroller) return;   // мы не на экране Week
 
-// Клики внутри карточек
-cols.addEventListener('click', (e) => {
-  const card = e.target.closest('.card');
-  if (!card) return;
+  const thumb = bar.querySelector(".thumb");
 
-  const key  = card.dataset.k;
-  const item = e.target.closest('li');
-
-  // Нажали «+» — показываем или прячем поле ввода
-  if (e.target.closest('.add')) {
-    const form = card.querySelector('.new');
-    form.hidden = !form.hidden;
-    if (!form.hidden) form.querySelector('input').focus();
-    return;
+  // Ползунок повторяет положение ленты: ширина и сдвиг считаем в процентах
+  function updateThumb() {
+    const visible = scroller.clientWidth / scroller.scrollWidth;   // какая часть видна (0..1)
+    const offset = scroller.scrollLeft / scroller.scrollWidth;     // насколько прокручено (0..1)
+    thumb.style.width = visible * 100 + "%";
+    thumb.style.left = offset * 100 + "%";
   }
 
-  // Дальше работаем только с настоящими заметками
-  if (!item || item.classList.contains('empty')) return;
+  // Поставить ленту так, чтобы ползунок оказался под курсором
+  function scrollToPointer(clientX) {
+    const barBox = bar.getBoundingClientRect();
+    const fraction = (clientX - barBox.left) / barBox.width;                  // 0..1 по полосе
+    const target = fraction * scroller.scrollWidth - scroller.clientWidth / 2;
+    scroller.scrollLeft = target;                                             // браузер сам ограничит края
+  }
 
-  const id   = Number(item.dataset.id);
-  const list = data[key] || [];
+  scroller.addEventListener("scroll", updateThumb);
+  window.addEventListener("resize", updateThumb);
 
-  if (e.target.closest('.chk')) {
-    // Нажали на квадратик — меняем «выполнено / не выполнено»
-    const task = list.find((t) => t.id === id);
-    task.done = !task.done;
-  } else if (e.target.closest('.del')) {
-    // Нажали «×» — удаляем заметку
-    data[key] = list.filter((t) => t.id !== id);
+  // Клик и перетаскивание по полосе
+  bar.addEventListener("pointerdown", (event) => {
+    bar.setPointerCapture(event.pointerId);
+    scrollToPointer(event.clientX);
+    bar.onpointermove = (moveEvent) => scrollToPointer(moveEvent.clientX);
+  });
+  bar.addEventListener("pointerup", () => {
+    bar.onpointermove = null;
+  });
+
+  updateThumb();
+}
+
+
+/* ---------- 5. Показ экрана и обработка кликов ---------- */
+
+// Применить тему и главный цвет
+function applyTheme() {
+  const root = document.documentElement;
+  root.dataset.theme = state.prefs.dark ? "dark" : "light";
+  root.style.setProperty("--btn", state.prefs.accent);
+}
+
+// Перерисовать текущий экран
+function render() {
+  applyTheme();
+
+  const views = {
+    day: dayView,
+    week: weekView,
+    month: monthView,
+    settings: settingsView,
+    results: resultsView,
+  };
+  $("#main").innerHTML = views[state.view]();
+
+  setupWeekScrollbar();
+
+  // Подсветить кнопку текущего экрана в меню
+  document.querySelectorAll(".side [data-go]").forEach((button) => {
+    button.classList.toggle("on", button.dataset.go === state.view);
+  });
+}
+
+// Перейти на другой экран
+function goTo(view) {
+  state.view = view;
+  history.replaceState(null, "", "#" + view);
+  render();
+}
+
+// Стрелки в шапке: листаем день / неделю / месяц
+function step(direction) {
+  if (state.view === "week") {
+    state.date = addDays(state.date, 7 * direction);
+  } else if (state.view === "month") {
+    state.date = new Date(state.date.getFullYear(), state.date.getMonth() + direction, 1);
   } else {
-    return;
+    state.date = addDays(state.date, direction);
   }
+  render();
+}
 
+// Действия с задачей: done / fail / later / delete
+function changeTask(key, id, action) {
+  const list = tasksOf(key);
+  const task = list.find((item) => String(item.id) === id);
+  if (!task) return;
+
+  if (action === "done") {
+    task.status = task.status === "done" ? "todo" : "done";
+  } else if (action === "fail") {
+    task.status = task.status === "fail" ? "todo" : "fail";
+  } else if (action === "delete") {
+    state.tasks[key] = list.filter((item) => item !== task);
+  } else if (action === "later") {
+    // убираем из этого дня и переносим на завтра
+    state.tasks[key] = list.filter((item) => item !== task);
+    task.status = "later";
+    tasksOf(dateKey(addDays(parseKey(key), 1))).push(task);
+  }
   save();
   render();
-});
+}
 
-// Отправка формы (Enter) — добавляем новую заметку
-cols.addEventListener('submit', (e) => {
-  e.preventDefault();
-
-  const card  = e.target.closest('.card');
-  const input = e.target.querySelector('input');
-  const text  = input.value.trim();
-  if (!text) return;
-
-  const key = card.dataset.k;
-  if (!data[key]) data[key] = [];
-
-  data[key].push({ id: Date.now(), text: text, done: false });
-
+// Включение и выключение переключателей
+function toggle(name) {
+  state.prefs[name] = !state.prefs[name];
   save();
-  render(key);   // оставляем поле открытым, чтобы можно было добавить ещё
-});
 
-// Клавиша Esc закрывает поле ввода
-cols.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && e.target.matches('.new input')) {
-    e.target.closest('.new').hidden = true;
+  // Если включили уведомления — просим разрешение у браузера
+  const canAsk = window.Notification && Notification.permission === "default";
+  if (name === "notify" && state.prefs.notify && canAsk) {
+    try { Notification.requestPermission(); } catch (error) { /* игнорируем */ }
   }
-});
+  render();
+}
 
-// Кнопки Day / Year / Week
-document.querySelectorAll('.side .menu button').forEach((button) => {
-  button.onclick = () => {
-    view = button.dataset.v;
+// Один обработчик на все клики (смотрим, какая кнопка нажата)
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  const data = button.dataset;
+
+  if (data.go) {
+    goTo(data.go);
+  } else if (data.step) {
+    step(Number(data.step));
+  } else if (data.openDay) {
+    state.date = parseKey(data.openDay);
+    goTo("day");
+  } else if (data.accent) {
+    state.prefs.accent = data.accent;
     save();
     render();
-    cols.scrollLeft = 0;
-    updateScrollbar();
-  };
+  } else if (data.toggle) {
+    toggle(data.toggle);
+  } else if (data.action) {
+    changeTask(data.key, data.id, data.action);
+  }
 });
 
+// Добавление новой задачи
+document.addEventListener("submit", (event) => {
+  const form = event.target.closest("[data-add]");
+  if (!form) return;
+  event.preventDefault();
 
-/* ==========================================================
-   5. ВЕРХНЯЯ ПОЛОСА ПРОКРУТКИ
-   ========================================================== */
-
-const thumb = $('#thumb');
-const track = $('#track');
-
-// Подгоняем размер и положение ползунка под прокрутку карточек
-function updateScrollbar() {
-  const ratio = cols.clientWidth / cols.scrollWidth;
-
-  if (ratio >= 0.999) {
-    // Всё помещается — ползунок на всю ширину
-    thumb.style.width = '100%';
-    thumb.style.left = '0';
-    return;
+  const text = form.elements.text.value.trim();
+  if (text) {
+    tasksOf(form.dataset.add).push({ id: Date.now() + Math.random(), text, status: "todo" });
+    save();
+    render();
+    $(".add input").focus();
   }
+});
 
-  thumb.style.width = (ratio * 100) + '%';
-  thumb.style.left  = (cols.scrollLeft / cols.scrollWidth * 100) + '%';
+// Старт: открываем экран из адреса (#week и т.п.)
+const startView = location.hash.slice(1);
+if (["day", "week", "month", "settings", "results"].includes(startView)) {
+  state.view = startView;
 }
-
-cols.addEventListener('scroll', updateScrollbar);
-addEventListener('resize', updateScrollbar);
-
-// Перетаскивание ползунка мышкой или пальцем
-let drag = null;
-
-thumb.addEventListener('pointerdown', (e) => {
-  drag = { startX: e.clientX, startScroll: cols.scrollLeft };
-  thumb.setPointerCapture(e.pointerId);
-});
-
-thumb.addEventListener('pointermove', (e) => {
-  if (!drag) return;
-  const shift = e.clientX - drag.startX;
-  cols.scrollLeft = drag.startScroll + shift * cols.scrollWidth / track.clientWidth;
-});
-
-thumb.addEventListener('pointerup', () => {
-  drag = null;
-});
-
-// Клик по пустому месту полосы — прыжок в это место
-track.addEventListener('pointerdown', (e) => {
-  if (e.target === track) {
-    cols.scrollLeft = (e.offsetX / track.clientWidth) * cols.scrollWidth - cols.clientWidth / 2;
-  }
-});
-
-
-/* ==========================================================
-   6. НАСТРОЙКИ (шестерёнка)
-   ========================================================== */
-
-const overlay = $('#ov');
-let sure = false;   // нажали ли уже «Очистить всё» один раз
-
-// Открыть окно настроек
-$('#gear').onclick = () => {
-  overlay.classList.add('show');
-};
-
-// Закрыть окно настроек
-$('#close').onclick = () => {
-  overlay.classList.remove('show');
-  sure = false;
-  $('#clrAll').textContent = 'Очистить всё';
-};
-
-// Клик по тёмному фону тоже закрывает окно
-overlay.onclick = (e) => {
-  if (e.target === overlay) $('#close').click();
-};
-
-// Удалить только выполненные заметки
-$('#clrDone').onclick = () => {
-  Object.keys(data).forEach((key) => {
-    data[key] = data[key].filter((item) => !item.done);
-  });
-  save();
-  render();
-  $('#close').click();
-};
-
-// Удалить всё (с подтверждением вторым нажатием)
-$('#clrAll').onclick = function () {
-  if (!sure) {
-    sure = true;
-    this.textContent = 'Точно удалить? Нажмите ещё раз';
-    return;
-  }
-  data = {};
-  save();
-  render();
-  $('#close').click();
-};
-/* ==========================================================
-   ТЕМА (светлая / тёмная)
-   ========================================================== */
-
-// Включает выбранную тему и запоминает её
-function setTheme(theme) {
-  document.documentElement.setAttribute('data-theme', theme);
-
-  $('#themeLight').classList.toggle('on', theme === 'light');
-  $('#themeDark').classList.toggle('on', theme === 'dark');
-
-  try {
-    localStorage.setItem('todo-theme', theme);
-  } catch (e) {}
-}
-
-// Нажатия на кнопки
-$('#themeLight').onclick = () => setTheme('light');
-$('#themeDark').onclick = () => setTheme('dark');
-
-// При запуске сайта достаём сохранённую тему
-let savedTheme = null;
-try {
-  savedTheme = localStorage.getItem('todo-theme');
-} catch (e) {}
-
-if (savedTheme) setTheme(savedTheme);
-
-/* ==========================================================
-   7. ЗАПУСК
-   ========================================================== */
 render();

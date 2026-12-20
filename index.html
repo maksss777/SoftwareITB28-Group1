@@ -1,69 +1,21 @@
 <!DOCTYPE html>
 <html lang="ru">
-
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>To Do</title>
-
-  <!-- Шрифт Inter из Google Fonts -->
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap" rel="stylesheet">
-
-  <!-- Подключаем наши стили -->
-  <link rel="stylesheet" href="style.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>To-do-list</title>
+<link rel="stylesheet" href="style.css">
 </head>
-
 <body>
-
-  <!-- ============ ЛЕВАЯ ПАНЕЛЬ ============ -->
-  <aside class="side">
-
-    <!-- Кнопки переключения периода -->
-    <div class="menu">
-      <button data-v="day">Day</button>
-      <button data-v="year">Year</button>
-      <button data-v="week">Week</button>
-    </div>
-
-    <!-- Кнопка настроек (шестерёнка) -->
-    <button id="gear" aria-label="Настройки">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="2" stroke-linejoin="round">
-        <path d="M12 2l8.66 5v10L12 22 3.34 17V7z" />
-        <circle cx="12" cy="12" r="3" />
-      </svg>
-    </button>
-
-  </aside>
-
-  <!-- ============ ОСНОВНАЯ ЧАСТЬ ============ -->
-  <main class="main">
-
-    <!-- Верхняя полоса прокрутки -->
-    <div class="bar">
-      <div class="track" id="track">
-        <div class="thumb" id="thumb">III</div>
-      </div>
-    </div>
-
-    <!-- Сюда JavaScript вставляет карточки дней -->
-    <div class="cols" id="cols"></div>
-
-  </main>
-
-  <!-- ============ ОКНО НАСТРОЕК ============ -->
-  <div class="ov" id="ov">
-    <div class="modal">
-      <h3>Настройки</h3>
-      <button id="themeLight">Светлая тема</button>
-      <button id="themeDark">Тёмная тема</button>
-      <button id="clrDone">Удалить выполненные</button>
-      <button id="clrAll">Очистить всё</button>
-      <button id="close">Закрыть</button>
-    </div>
-  </div>
-
-  <!-- Подключаем наш JavaScript (в самом конце, когда страница уже готова) -->
-  <script src="script.js"></script>
-
+<div class="app">
+  <nav class="side" aria-label="Основная навигация">
+    <button data-go="day">Day</button>
+    <button data-go="week">Week</button>
+    <button data-go="month">Month</button>
+    <button class="gear" data-go="settings" aria-label="Настройки">⚙</button>
+  </nav>
+  <main id="main"></main>
+</div>
+<script src="script.js"></script>
 </body>
 </html>
